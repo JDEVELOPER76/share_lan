@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Servidor LAN de Archivos</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #f3efe6;
+            --paper: #fffdf8;
+            --ink: #16212d;
+            --muted: #5a6979;
+            --accent: #e65f2b;
+            --accent-2: #1f7a8c;
+            --line: #d7d1c4;
+            --ok: #3f7d20;
+            --danger: #ad2a1a;
+            --radius: 14px;
+            --shadow: 0 14px 30px rgba(22, 33, 45, 0.12);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: "Space Grotesk", sans-serif;
+            color: var(--ink);
+            background:
+                radial-gradient(circle at 10% 10%, rgba(31, 122, 140, 0.16), transparent 35%),
+                radial-gradient(circle at 90% 90%, rgba(230, 95, 43, 0.16), transparent 40%),
+                var(--bg);
+            min-height: 100vh;
+            padding: 24px;
+        }
+
+        .page {
+            max-width: 1120px;
+            margin: 0 auto;
+            display: grid;
+            gap: 16px;
+            animation: aparecer 500ms ease;
+        }
+
+        .header {
+            background: var(--paper);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            padding: 18px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .title {
+            margin: 0;
+            font-size: 1.55rem;
+            letter-spacing: 0.01em;
+        }
+
+        .subtitle {
+            margin: 4px 0 0;
+            color: var(--muted);
+            font-size: 0.95rem;
+        }
+
+        .actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .button {
+            border: none;
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
+            transition: transform 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+        }
+
+        .button:active {
+            transform: translateY(1px);
+        }
+
+        .button.primary {
+            background: var(--accent);
+            color: white;
+            box-shadow: 0 8px 16px rgba(230, 95, 43, 0.25);
+        }
+
+        .button.secondary {
+            background: white;
+            color: var(--ink);
+            border: 1px solid var(--line);
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 300px 1fr;
+            gap: 16px;
+            min-height: 520px;
+        }
+
+        .panel {
+            background: var(--paper);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            overflow: hidden;
+            display: grid;
+            grid-template-rows: auto 1fr;
+        }
+
+        .panel-head {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--line);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .panel-head h2 {
+            margin: 0;
+            font-size: 1rem;
+        }
+
+        .panel-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .tiny {
+            color: var(--muted);
+            font-size: 0.85rem;
+        }
+
+        .folder-list {
+            padding: 10px;
+            overflow: auto;
+            display: grid;
+            gap: 8px;
+            align-content: start;
+        }
+
+        .folder {
+            width: 100%;
+            text-align: left;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: white;
+            padding: 10px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: all 180ms ease;
+        }
+
+        .folder:hover {
+            border-color: var(--accent-2);
+            transform: translateX(3px);
+        }
+
+        .folder.active {
+            background: #edf8fb;
+            border-color: var(--accent-2);
+        }
+
+        .folder-name {
+            display: block;
+            font-weight: 700;
+            color: var(--ink);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .folder-count {
+            display: block;
+            margin-top: 4px;
+            color: var(--muted);
+            font-size: 0.83rem;
+        }
+
+        .files-wrap {
+            padding: 12px;
+            overflow: auto;
+            display: grid;
+            grid-template-rows: auto 1fr;
+            gap: 10px;
+        }
+
+        .search {
+            width: 100%;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 10px 12px;
+            font-size: 0.95rem;
+            font-family: inherit;
+            background: white;
+        }
+
+        .table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.94rem;
+        }
+
+        .table th,
+        .table td {
+            border-bottom: 1px solid var(--line);
+            text-align: left;
+            padding: 10px 8px;
+            vertical-align: middle;
+        }
+
+        .table th {
+            font-size: 0.82rem;
+            letter-spacing: 0.03em;
+            color: var(--muted);
+            text-transform: uppercase;
+        }
+
+        .mono {
+            font-family: "IBM Plex Mono", monospace;
+        }
+
+        .download {
+            display: inline-block;
+            text-decoration: none;
+            color: white;
+            background: var(--accent-2);
+            border-radius: 9px;
+            padding: 7px 10px;
+            font-size: 0.85rem;
+            font-weight: 700;
+        }
+
+        .file-name {
+            font-weight: 700;
+        }
+
+        .file-path {
+            margin-top: 4px;
+            word-break: break-all;
+        }
+
+        .button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        .status {
+            background: var(--paper);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            padding: 12px 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .status span {
+            font-size: 0.92rem;
+        }
+
+        .ok {
+            color: var(--ok);
+            font-weight: 700;
+        }
+
+        .error {
+            color: var(--danger);
+            font-weight: 700;
+        }
+
+        .empty {
+            color: var(--muted);
+            padding: 20px;
+            text-align: center;
+        }
+
+        @keyframes aparecer {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @media (max-width: 900px) {
+            body {
+                padding: 14px;
+            }
+
+            .layout {
+                grid-template-columns: 1fr;
+            }
+
+            .table th:nth-child(3),
+            .table td:nth-child(3) {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <main class="page">
+        <header class="header">
+            <div>
+                <h1 class="title">Servidor LAN de Archivos</h1>
+                <p class="subtitle">Selecciona una carpeta y descarga archivos con su ruta relativa visible.</p>
+            </div>
+            <div class="actions">
+                <button id="btnRecargar" class="button primary">Recargar</button>
+            </div>
+        </header>
+
+        <section class="layout">
+            <article class="panel">
+                <div class="panel-head">
+                    <h2>Carpetas</h2>
+                    <span id="folderCount" class="tiny">0 items</span>
+                </div>
+                <div id="folderList" class="folder-list"></div>
+            </article>
+
+            <article class="panel">
+                <div class="panel-head">
+                    <h2 id="filesTitle">Archivos</h2>
+                    <div class="panel-actions">
+                        <span id="fileCount" class="tiny">0 items</span>
+                        <button id="btnSubirArchivos" class="button secondary" disabled>Subir archivos</button>
+                        <button id="btnSubirCarpeta" class="button secondary" disabled>Subir carpeta</button>
+                        <button id="btnDescargarCarpeta" class="button secondary" disabled>Descargar carpeta ZIP</button>
+                    </div>
+                </div>
+                <div class="files-wrap">
+                    <input id="searchInput" class="search" type="text" placeholder="Buscar archivo por nombre...">
+                    <div id="filesContent"></div>
+                </div>
+            </article>
+        </section>
+
+        <input id="inputSubirArchivos" type="file" multiple hidden>
+        <input id="inputSubirCarpeta" type="file" webkitdirectory directory multiple hidden>
+
+        <section class="status">
+            <span id="statusText">Iniciando...</span>
+            <span id="baseFolder" class="mono"></span>
+        </section>
+    </main>
+
+    <script>
+        const state = {
+            carpetaSeleccionada: null,
+            carpetas: [],
+            archivos: []
+        };
+
+        const statusText = document.getElementById("statusText");
+        const baseFolder = document.getElementById("baseFolder");
+        const folderList = document.getElementById("folderList");
+        const folderCount = document.getElementById("folderCount");
+        const filesTitle = document.getElementById("filesTitle");
+        const fileCount = document.getElementById("fileCount");
+        const filesContent = document.getElementById("filesContent");
+        const searchInput = document.getElementById("searchInput");
+        const btnRecargar = document.getElementById("btnRecargar");
+        const btnSubirArchivos = document.getElementById("btnSubirArchivos");
+        const btnSubirCarpeta = document.getElementById("btnSubirCarpeta");
+        const btnDescargarCarpeta = document.getElementById("btnDescargarCarpeta");
+        const inputSubirArchivos = document.getElementById("inputSubirArchivos");
+        const inputSubirCarpeta = document.getElementById("inputSubirCarpeta");
+
+        function setStatus(texto, esError = false) {
+            statusText.textContent = texto;
+            statusText.className = esError ? "error" : "ok";
+        }
+
+        function formatBytes(bytes) {
+            if (bytes === 0) return "0 B";
+            const sizes = ["B", "KB", "MB", "GB"];
+            const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), sizes.length - 1);
+            const value = bytes / Math.pow(1024, i);
+            return `${value.toFixed(i === 0 ? 0 : 1)} ${sizes[i]}`;
+        }
+
+        function formatDate(isoDate) {
+            const date = new Date(isoDate);
+            return date.toLocaleString();
+        }
+
+        function renderCarpetas() {
+            folderList.innerHTML = "";
+            folderCount.textContent = `${state.carpetas.length} items`;
+
+            if (state.carpetas.length === 0) {
+                folderList.innerHTML = '<div class="empty">No hay carpetas disponibles.</div>';
+                return;
+            }
+
+            state.carpetas.forEach((carpeta) => {
+                const button = document.createElement("button");
+                button.className = "folder" + (state.carpetaSeleccionada === carpeta ? " active" : "");
+                button.innerHTML = `
+                    <span class="folder-name">${carpeta}</span>
+                    <span class="folder-count">Primer nivel</span>
+                `;
+
+                button.addEventListener("click", () => {
+                    state.carpetaSeleccionada = carpeta;
+                    renderCarpetas();
+                    cargarArchivos();
+                });
+
+                folderList.appendChild(button);
+            });
+        }
+
+        function renderArchivos() {
+            fileCount.textContent = `${state.archivos.length} items`;
+            const deshabilitado = state.carpetaSeleccionada === null;
+            btnDescargarCarpeta.disabled = deshabilitado;
+            btnSubirArchivos.disabled = deshabilitado;
+            btnSubirCarpeta.disabled = deshabilitado;
+
+            filesTitle.textContent = state.carpetaSeleccionada
+                ? `Archivos de ${state.carpetaSeleccionada}`
+                : "Archivos";
+
+            if (state.carpetaSeleccionada === null) {
+                filesContent.innerHTML = '<div class="empty">Selecciona una carpeta para ver archivos.</div>';
+                return;
+            }
+
+            if (state.archivos.length === 0) {
+                filesContent.innerHTML = '<div class="empty">No se encontraron archivos.</div>';
+                return;
+            }
+
+            const rows = state.archivos.map((archivo) => `
+                <tr>
+                    <td>
+                        <div class="file-name">${archivo.nombre}</div>
+                        <div class="tiny mono file-path">${archivo.ruta_en_carpeta}</div>
+                    </td>
+                    <td class="mono">${formatBytes(archivo.tamano_bytes)}</td>
+                    <td class="mono">${formatDate(archivo.modificado)}</td>
+                    <td>
+                        <a
+                            class="download"
+                            href="${archivo.download_url}"
+                            download
+                        >Descargar</a>
+                    </td>
+                </tr>
+            `).join("");
+
+            filesContent.innerHTML = `
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Nombre</th>
+                            <th>Tamano</th>
+                            <th>Modificado</th>
+                            <th>Accion</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            `;
+        }
+
+        function obtenerEndpointSubida() {
+            if (state.carpetaSeleccionada === null) {
+                throw new Error("Selecciona una carpeta antes de subir archivos");
+            }
+
+            return `/subir/${encodeURIComponent(state.carpetaSeleccionada)}`;
+        }
+
+        async function subirArchivos(files, rutasRelativas = null) {
+            if (!files || files.length === 0) {
+                return;
+            }
+
+            try {
+                const endpoint = obtenerEndpointSubida();
+                const formData = new FormData();
+
+                files.forEach((file) => {
+                    formData.append("archivos", file, file.name);
+                });
+
+                if (rutasRelativas && rutasRelativas.length > 0) {
+                    formData.append("rutas_relativas", JSON.stringify(rutasRelativas));
+                }
+
+                setStatus(`Subiendo ${files.length} archivo(s)...`);
+                btnSubirArchivos.disabled = true;
+                btnSubirCarpeta.disabled = true;
+
+                const response = await fetch(endpoint, {
+                    method: "POST",
+                    body: formData
+                });
+
+                let payload = null;
+                try {
+                    payload = await response.json();
+                } catch {
+                    payload = null;
+                }
+
+                if (!response.ok) {
+                    const detail = payload && payload.detail ? payload.detail : "No fue posible subir archivos";
+                    throw new Error(detail);
+                }
+
+                await cargarCarpetas();
+                const total = payload && payload.total ? payload.total : files.length;
+                setStatus(`Subida completada: ${total} archivo(s).`);
+            } catch (error) {
+                setStatus(error.message || "Error al subir archivos", true);
+            } finally {
+                const deshabilitado = state.carpetaSeleccionada === null;
+                btnSubirArchivos.disabled = deshabilitado;
+                btnSubirCarpeta.disabled = deshabilitado;
+            }
+        }
+
+        async function cargarCarpetas() {
+            try {
+                setStatus("Consultando carpetas...");
+
+                const estadoResp = await fetch("/api/estado");
+                if (!estadoResp.ok) {
+                    const err = await estadoResp.json();
+                    throw new Error(err.detail || "No fue posible consultar estado");
+                }
+
+                const estado = await estadoResp.json();
+                baseFolder.textContent = estado.carpeta || "";
+
+                const carpetasResp = await fetch("/carpetas");
+                if (!carpetasResp.ok) {
+                    const err = await carpetasResp.json();
+                    throw new Error(err.detail || "No fue posible cargar carpetas");
+                }
+
+                const data = await carpetasResp.json();
+                state.carpetas = data.carpetas || [];
+
+                if (state.carpetaSeleccionada === null && state.carpetas.length > 0) {
+                    state.carpetaSeleccionada = state.carpetas[0];
+                }
+
+                renderCarpetas();
+                await cargarArchivos();
+                setStatus("Conexion activa. API lista.");
+            } catch (error) {
+                state.carpetas = [];
+                state.archivos = [];
+                renderCarpetas();
+                renderArchivos();
+                baseFolder.textContent = "";
+                setStatus(error.message, true);
+            }
+        }
+
+        async function cargarArchivos() {
+            if (state.carpetaSeleccionada === null) {
+                state.archivos = [];
+                renderArchivos();
+                return;
+            }
+
+            try {
+                const filtro = searchInput.value.trim();
+                const endpoint = `/api/archivos/${encodeURIComponent(state.carpetaSeleccionada)}`;
+                const url = `${endpoint}?q=${encodeURIComponent(filtro)}&recursivo=true`;
+                const response = await fetch(url);
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || "No fue posible cargar archivos");
+                }
+
+                const data = await response.json();
+                state.archivos = data.archivos;
+                renderArchivos();
+            } catch (error) {
+                state.archivos = [];
+                renderArchivos();
+                setStatus(error.message, true);
+            }
+        }
+
+        let searchTimer = null;
+        searchInput.addEventListener("input", () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => {
+                cargarArchivos();
+            }, 250);
+        });
+
+        btnRecargar.addEventListener("click", () => {
+            cargarCarpetas();
+        });
+
+        btnSubirArchivos.addEventListener("click", () => {
+            if (state.carpetaSeleccionada === null) {
+                setStatus("Selecciona una carpeta antes de subir archivos", true);
+                return;
+            }
+
+            inputSubirArchivos.value = "";
+            inputSubirArchivos.click();
+        });
+
+        inputSubirArchivos.addEventListener("change", () => {
+            const files = Array.from(inputSubirArchivos.files || []);
+            subirArchivos(files);
+        });
+
+        btnSubirCarpeta.addEventListener("click", () => {
+            if (state.carpetaSeleccionada === null) {
+                setStatus("Selecciona una carpeta antes de subir una carpeta local", true);
+                return;
+            }
+
+            inputSubirCarpeta.value = "";
+            inputSubirCarpeta.click();
+        });
+
+        inputSubirCarpeta.addEventListener("change", () => {
+            const files = Array.from(inputSubirCarpeta.files || []);
+            const rutas = files.map((file) => {
+                const relativa = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
+                const partes = relativa.split("/").filter(Boolean);
+                if (partes.length <= 1) {
+                    return file.name;
+                }
+
+                return partes.slice(1).join("/");
+            });
+
+            subirArchivos(files, rutas);
+        });
+
+        btnDescargarCarpeta.addEventListener("click", () => {
+            if (state.carpetaSeleccionada === null) {
+                return;
+            }
+
+            const url = `/descargar-carpeta/${encodeURIComponent(state.carpetaSeleccionada)}`;
+            window.location.href = url;
+        });
+
+        cargarCarpetas();
+    </script>
+</body>
+</html>
