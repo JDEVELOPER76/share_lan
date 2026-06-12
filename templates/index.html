@@ -247,6 +247,10 @@
             font-weight: 700;
         }
 
+        .download-folder {
+            background: var(--accent);
+        }
+
         .file-name {
             font-weight: 700;
         }
@@ -295,6 +299,29 @@
             text-align: center;
         }
 
+        .breadcrumb {
+            padding: 10px 0;
+            font-size: 0.85rem;
+            color: var(--muted);
+            border-bottom: 1px solid var(--line);
+            margin-bottom: 10px;
+        }
+
+        .breadcrumb a {
+            color: var(--accent-2);
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        .breadcrumb a:hover {
+            text-decoration: underline;
+        }
+
+        .item-icon {
+            display: inline-block;
+            margin-right: 6px;
+        }
+
         @keyframes aparecer {
             from {
                 opacity: 0;
@@ -327,17 +354,20 @@
         <header class="header">
             <div>
                 <h1 class="title">Servidor LAN de Archivos</h1>
-                <p class="subtitle">Selecciona una carpeta y descarga archivos con su ruta relativa visible.</p>
+                <p class="subtitle">Navega por carpetas y descarga archivos directamente.</p>
             </div>
             <div class="actions">
                 <button id="btnRecargar" class="button primary">Recargar</button>
+                <button id="btnSubirArchivos" class="button secondary" disabled>Subir archivos</button>
+                <button id="btnSubirCarpeta" class="button secondary" disabled>Subir carpeta</button>
+                <button id="btnDescargarCarpeta" class="button secondary" disabled>Descargar ZIP</button>
             </div>
         </header>
 
         <section class="layout">
             <article class="panel">
                 <div class="panel-head">
-                    <h2>Carpetas</h2>
+                    <h2>Navegación</h2>
                     <span id="folderCount" class="tiny">0 items</span>
                 </div>
                 <div id="folderList" class="folder-list"></div>
@@ -345,16 +375,14 @@
 
             <article class="panel">
                 <div class="panel-head">
-                    <h2 id="filesTitle">Archivos</h2>
+                    <h2 id="filesTitle">Contenido</h2>
                     <div class="panel-actions">
                         <span id="fileCount" class="tiny">0 items</span>
-                        <button id="btnSubirArchivos" class="button secondary" disabled>Subir archivos</button>
-                        <button id="btnSubirCarpeta" class="button secondary" disabled>Subir carpeta</button>
-                        <button id="btnDescargarCarpeta" class="button secondary" disabled>Descargar carpeta ZIP</button>
                     </div>
                 </div>
                 <div class="files-wrap">
-                    <input id="searchInput" class="search" type="text" placeholder="Buscar archivo por nombre...">
+                    <div id="breadcrumb" class="breadcrumb"></div>
+                    <input id="searchInput" class="search" type="text" placeholder="Buscar archivos o carpetas...">
                     <div id="filesContent"></div>
                 </div>
             </article>
@@ -371,9 +399,12 @@
 
     <script>
         const state = {
-            carpetaSeleccionada: null,
+            rutaActual: "",
+            nombreActual: "",
+            breadcrumb: [],
             carpetas: [],
-            archivos: []
+            archivos: [],
+            contenidoTotal: []
         };
 
         const statusText = document.getElementById("statusText");
@@ -383,6 +414,7 @@
         const filesTitle = document.getElementById("filesTitle");
         const fileCount = document.getElementById("fileCount");
         const filesContent = document.getElementById("filesContent");
+        const breadcrumbDiv = document.getElementById("breadcrumb");
         const searchInput = document.getElementById("searchInput");
         const btnRecargar = document.getElementById("btnRecargar");
         const btnSubirArchivos = document.getElementById("btnSubirArchivos");
@@ -409,80 +441,97 @@
             return date.toLocaleString();
         }
 
-        function renderCarpetas() {
-            folderList.innerHTML = "";
-            folderCount.textContent = `${state.carpetas.length} items`;
-
-            if (state.carpetas.length === 0) {
-                folderList.innerHTML = '<div class="empty">No hay carpetas disponibles.</div>';
+        function renderBreadcrumb() {
+            if (!state.breadcrumb || state.breadcrumb.length === 0) {
+                breadcrumbDiv.innerHTML = '';
                 return;
             }
 
-            state.carpetas.forEach((carpeta) => {
-                const button = document.createElement("button");
-                button.className = "folder" + (state.carpetaSeleccionada === carpeta ? " active" : "");
-                button.innerHTML = `
-                    <span class="folder-name">${carpeta}</span>
-                    <span class="folder-count">Primer nivel</span>
-                `;
-
-                button.addEventListener("click", () => {
-                    state.carpetaSeleccionada = carpeta;
-                    renderCarpetas();
-                    cargarArchivos();
-                });
-
-                folderList.appendChild(button);
+            const items = state.breadcrumb.map((item, index) => {
+                if (index === state.breadcrumb.length - 1) {
+                    return `<span>📁 ${item.nombre}</span>`;
+                }
+                return `<a onclick="navegarA('${item.ruta.replace(/'/g, "\\'")}')">${item.nombre}</a>`;
             });
+
+            breadcrumbDiv.innerHTML = items.join(' <span>/</span> ');
         }
 
-        function renderArchivos() {
-            fileCount.textContent = `${state.archivos.length} items`;
-            const deshabilitado = state.carpetaSeleccionada === null;
+        function renderContenido() {
+            const filtro = searchInput.value.trim().toLowerCase();
+            
+            let items = [...state.carpetas, ...state.archivos];
+            
+            if (filtro) {
+                items = items.filter(item => item.nombre.toLowerCase().includes(filtro));
+            }
+
+            fileCount.textContent = `${items.length} items`;
+            
+            const deshabilitado = state.rutaActual === null;
             btnDescargarCarpeta.disabled = deshabilitado;
             btnSubirArchivos.disabled = deshabilitado;
             btnSubirCarpeta.disabled = deshabilitado;
 
-            filesTitle.textContent = state.carpetaSeleccionada
-                ? `Archivos de ${state.carpetaSeleccionada}`
-                : "Archivos";
+            filesTitle.textContent = state.nombreActual 
+                ? `Contenido de ${state.nombreActual}`
+                : "Contenido de la raíz";
 
-            if (state.carpetaSeleccionada === null) {
-                filesContent.innerHTML = '<div class="empty">Selecciona una carpeta para ver archivos.</div>';
+            if (items.length === 0) {
+                filesContent.innerHTML = '<div class="empty">No se encontraron archivos o carpetas.</div>';
                 return;
             }
 
-            if (state.archivos.length === 0) {
-                filesContent.innerHTML = '<div class="empty">No se encontraron archivos.</div>';
-                return;
-            }
-
-            const rows = state.archivos.map((archivo) => `
-                <tr>
-                    <td>
-                        <div class="file-name">${archivo.nombre}</div>
-                        <div class="tiny mono file-path">${archivo.ruta_en_carpeta}</div>
-                    </td>
-                    <td class="mono">${formatBytes(archivo.tamano_bytes)}</td>
-                    <td class="mono">${formatDate(archivo.modificado)}</td>
-                    <td>
-                        <a
-                            class="download"
-                            href="${archivo.download_url}"
-                            download
-                        >Descargar</a>
-                    </td>
-                </tr>
-            `).join("");
+            const rows = items.map((item) => {
+                if (item.tipo === "carpeta") {
+                    return `
+                        <tr style="cursor: pointer;" onclick="navegarA('${item.ruta_relativa.replace(/'/g, "\\'")}')">
+                            <td>
+                                <div class="item-icon">📁</div>
+                                <div class="file-name" style="display: inline-block;">${item.nombre}</div>
+                                <div class="tiny mono file-path">${item.ruta_relativa || 'raíz'}</div>
+                            </td>
+                            <td class="mono">-</td>
+                            <td class="mono">-</td>
+                            <td>
+                                <a
+                                    class="download download-folder"
+                                    href="/descargar-carpeta/${encodeURIComponent(item.ruta_relativa)}"
+                                    onclick="event.stopPropagation()"
+                                >Descargar carpeta</a>
+                            </td>
+                        </tr>
+                    `;
+                } else {
+                    return `
+                        <tr>
+                            <td>
+                                <div class="item-icon">📄</div>
+                                <div class="file-name" style="display: inline-block;">${item.nombre}</div>
+                                <div class="tiny mono file-path">${item.ruta_relativa || 'raíz'}</div>
+                            </td>
+                            <td class="mono">${formatBytes(item.tamano_bytes)}</td>
+                            <td class="mono">${formatDate(item.modificado)}</td>
+                            <td>
+                                <a
+                                    class="download"
+                                    href="${item.download_url}"
+                                    download
+                                >Descargar</a>
+                            </td>
+                        </tr>
+                    `;
+                }
+            }).join("");
 
             filesContent.innerHTML = `
                 <table class="table">
                     <thead>
                         <tr>
                             <th>Nombre</th>
-                            <th>Tamano</th>
+                            <th>Tamaño</th>
                             <th>Modificado</th>
-                            <th>Accion</th>
+                            <th>Acción</th>
                         </tr>
                     </thead>
                     <tbody>${rows}</tbody>
@@ -490,12 +539,70 @@
             `;
         }
 
-        function obtenerEndpointSubida() {
-            if (state.carpetaSeleccionada === null) {
-                throw new Error("Selecciona una carpeta antes de subir archivos");
+        function renderNavegacion() {
+            if (state.carpetas.length === 0 && state.rutaActual === "") {
+                folderList.innerHTML = '<div class="empty">No hay subcarpetas.</div>';
+                folderCount.textContent = "0 items";
+                return;
             }
 
-            return `/subir/${encodeURIComponent(state.carpetaSeleccionada)}`;
+            // Mostrar solo carpetas en el panel izquierdo (para navegación rápida)
+            const carpetasMostrar = state.carpetas;
+            folderCount.textContent = `${carpetasMostrar.length} carpetas`;
+
+            if (carpetasMostrar.length === 0) {
+                folderList.innerHTML = '<div class="empty">No hay subcarpetas disponibles.</div>';
+                return;
+            }
+
+            folderList.innerHTML = "";
+            carpetasMostrar.forEach((carpeta) => {
+                const button = document.createElement("button");
+                button.className = "folder";
+                button.innerHTML = `
+                    <span class="folder-name">📁 ${carpeta.nombre}</span>
+                    <span class="folder-count">${carpeta.cantidad_archivos || 0} archivos</span>
+                `;
+
+                button.addEventListener("click", () => {
+                    navegarA(carpeta.ruta_relativa);
+                });
+
+                folderList.appendChild(button);
+            });
+        }
+
+        window.navegarA = async function(ruta) {
+            try {
+                setStatus(`Cargando ${ruta || 'raíz'}...`);
+                const endpoint = ruta ? `/api/contenido/${encodeURIComponent(ruta)}` : "/api/contenido";
+                const response = await fetch(endpoint);
+                
+                if (!response.ok) {
+                    throw new Error("No se pudo cargar el contenido");
+                }
+                
+                const data = await response.json();
+                state.rutaActual = data.ruta_actual;
+                state.nombreActual = data.nombre_carpeta;
+                state.breadcrumb = data.breadcrumb || [];
+                state.carpetas = data.carpetas || [];
+                state.archivos = data.archivos || [];
+                
+                renderBreadcrumb();
+                renderContenido();
+                renderNavegacion();
+                setStatus(`Mostrando ${data.total_carpetas + data.total_archivos} elementos`);
+            } catch (error) {
+                setStatus(error.message, true);
+            }
+        };
+
+        function obtenerEndpointSubida() {
+            if (state.rutaActual === null || state.rutaActual === "raiz") {
+                return "/subir";
+            }
+            return `/subir/${encodeURIComponent(state.rutaActual)}`;
         }
 
         async function subirArchivos(files, rutasRelativas = null) {
@@ -536,82 +643,36 @@
                     throw new Error(detail);
                 }
 
-                await cargarCarpetas();
+                await navegarA(state.rutaActual);
                 const total = payload && payload.total ? payload.total : files.length;
                 setStatus(`Subida completada: ${total} archivo(s).`);
             } catch (error) {
                 setStatus(error.message || "Error al subir archivos", true);
             } finally {
-                const deshabilitado = state.carpetaSeleccionada === null;
+                const deshabilitado = state.rutaActual === null;
                 btnSubirArchivos.disabled = deshabilitado;
                 btnSubirCarpeta.disabled = deshabilitado;
             }
         }
 
-        async function cargarCarpetas() {
+        async function cargarEstado() {
             try {
-                setStatus("Consultando carpetas...");
-
                 const estadoResp = await fetch("/api/estado");
                 if (!estadoResp.ok) {
-                    const err = await estadoResp.json();
-                    throw new Error(err.detail || "No fue posible consultar estado");
+                    throw new Error("No se pudo obtener estado");
                 }
-
                 const estado = await estadoResp.json();
-                baseFolder.textContent = estado.carpeta || "";
-
-                const carpetasResp = await fetch("/carpetas");
-                if (!carpetasResp.ok) {
-                    const err = await carpetasResp.json();
-                    throw new Error(err.detail || "No fue posible cargar carpetas");
+                baseFolder.textContent = estado.carpeta || "No configurada";
+                
+                if (estado.carpeta_configurada) {
+                    await navegarA("");
+                    setStatus("Conexión activa. API lista.");
+                } else {
+                    setStatus("Esperando configuración de carpeta...");
                 }
-
-                const data = await carpetasResp.json();
-                state.carpetas = data.carpetas || [];
-
-                if (state.carpetaSeleccionada === null && state.carpetas.length > 0) {
-                    state.carpetaSeleccionada = state.carpetas[0];
-                }
-
-                renderCarpetas();
-                await cargarArchivos();
-                setStatus("Conexion activa. API lista.");
             } catch (error) {
-                state.carpetas = [];
-                state.archivos = [];
-                renderCarpetas();
-                renderArchivos();
-                baseFolder.textContent = "";
                 setStatus(error.message, true);
-            }
-        }
-
-        async function cargarArchivos() {
-            if (state.carpetaSeleccionada === null) {
-                state.archivos = [];
-                renderArchivos();
-                return;
-            }
-
-            try {
-                const filtro = searchInput.value.trim();
-                const endpoint = `/api/archivos/${encodeURIComponent(state.carpetaSeleccionada)}`;
-                const url = `${endpoint}?q=${encodeURIComponent(filtro)}&recursivo=true`;
-                const response = await fetch(url);
-
-                if (!response.ok) {
-                    const error = await response.json();
-                    throw new Error(error.detail || "No fue posible cargar archivos");
-                }
-
-                const data = await response.json();
-                state.archivos = data.archivos;
-                renderArchivos();
-            } catch (error) {
-                state.archivos = [];
-                renderArchivos();
-                setStatus(error.message, true);
+                baseFolder.textContent = "Error de conexión";
             }
         }
 
@@ -619,20 +680,19 @@
         searchInput.addEventListener("input", () => {
             clearTimeout(searchTimer);
             searchTimer = setTimeout(() => {
-                cargarArchivos();
+                renderContenido();
             }, 250);
         });
 
         btnRecargar.addEventListener("click", () => {
-            cargarCarpetas();
+            cargarEstado();
         });
 
         btnSubirArchivos.addEventListener("click", () => {
-            if (state.carpetaSeleccionada === null) {
+            if (state.rutaActual === null) {
                 setStatus("Selecciona una carpeta antes de subir archivos", true);
                 return;
             }
-
             inputSubirArchivos.value = "";
             inputSubirArchivos.click();
         });
@@ -643,11 +703,10 @@
         });
 
         btnSubirCarpeta.addEventListener("click", () => {
-            if (state.carpetaSeleccionada === null) {
+            if (state.rutaActual === null) {
                 setStatus("Selecciona una carpeta antes de subir una carpeta local", true);
                 return;
             }
-
             inputSubirCarpeta.value = "";
             inputSubirCarpeta.click();
         });
@@ -660,23 +719,22 @@
                 if (partes.length <= 1) {
                     return file.name;
                 }
-
                 return partes.slice(1).join("/");
             });
-
             subirArchivos(files, rutas);
         });
 
         btnDescargarCarpeta.addEventListener("click", () => {
-            if (state.carpetaSeleccionada === null) {
-                return;
+            if (state.rutaActual === null || state.rutaActual === "raiz") {
+                const url = "/descargar-carpeta";
+                window.location.href = url;
+            } else {
+                const url = `/descargar-carpeta/${encodeURIComponent(state.rutaActual)}`;
+                window.location.href = url;
             }
-
-            const url = `/descargar-carpeta/${encodeURIComponent(state.carpetaSeleccionada)}`;
-            window.location.href = url;
         });
 
-        cargarCarpetas();
+        cargarEstado();
     </script>
 </body>
 </html>

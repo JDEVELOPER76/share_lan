@@ -6,6 +6,7 @@ import io
 import zipfile
 import json
 import sys
+import os
 from pathlib import Path
 from datetime import datetime
 from fastapi import HTTPException, Query, File, Form, UploadFile
@@ -14,7 +15,7 @@ from urllib.parse import quote
 
 app = fastapi.FastAPI(
     title="Servidor LAN de Archivos",
-    version="2.1.0",
+    version="3.1.0",
     description="API para listar y descargar archivos compartidos en red local."
 )
 
@@ -37,8 +38,14 @@ def _obtener_base_folder() -> Path:
 def _resolver_ruta(ruta_relativa: str = "") -> Path:
     base = _obtener_base_folder()
     ruta_limpia = (ruta_relativa or "").strip().replace("\\", "/")
+    
+    # Si la ruta está vacía, devolver la carpeta base
+    if not ruta_limpia:
+        return base
+    
     destino = (base / ruta_limpia).resolve()
 
+    # Verificar que no se salga de la carpeta base
     if base != destino and base not in destino.parents:
         raise HTTPException(status_code=400, detail="Ruta invalida")
 
@@ -77,14 +84,14 @@ def main():
 def api_info():
     return {
         "nombre": "Servidor LAN de Archivos",
-        "version": "2.1.0",
+        "version": "3.1.0",
         "endpoints": [
             "/api/estado",
-            "/api/carpetas",
-            "/api/archivos/{carpeta_ruta}",
-            "/descargar/{archivo_ruta}",
-            "/descargar-carpeta/{carpeta_ruta}",
-            "/subir/{carpeta_ruta}"
+            "/api/contenido",
+            "/api/contenido/{ruta:path}",
+            "/descargar/{archivo_ruta:path}",
+            "/descargar-carpeta/{carpeta_ruta:path}",
+            "/subir/{carpeta_ruta:path}"
         ]
     }
 
@@ -116,36 +123,110 @@ def _normalizar_ruta_subida(ruta: str) -> str:
 @app.get("/api/estado")
 def estado():
     compartida = bool(BASE_FOLDER)
+    if compartida:
+        base_path = Path(BASE_FOLDER)
+        return {
+            "ok": True,
+            "carpeta_configurada": compartida,
+            "carpeta": BASE_FOLDER,
+            "carpeta_nombre": base_path.name,
+            "carpeta_padre": str(base_path.parent) if base_path.parent != base_path else None
+        }
     return {
         "ok": True,
         "carpeta_configurada": compartida,
-        "carpeta": BASE_FOLDER if compartida else None
+        "carpeta": None
     }
 
 
 @app.get("/api/carpetas")
 def ver_carpetas():
+    """Endpoint legacy - muestra solo carpetas"""
     base = _obtener_base_folder()
     carpetas = []
-    todas = [base]
-    todas.extend(sorted((item for item in base.rglob("*") if item.is_dir()), key=lambda x: str(x.relative_to(base)).lower()))
-
-    for item in todas:
-        ruta_relativa = "" if item == base else item.relative_to(base).as_posix()
-        cantidad_archivos = sum(1 for f in item.rglob("*") if f.is_file())
-        profundidad = 0 if not ruta_relativa else ruta_relativa.count("/") + 1
-
-        carpetas.append({
-            "nombre": "." if not ruta_relativa else ruta_relativa,
-            "ruta": ruta_relativa,
-            "profundidad": profundidad,
-            "cantidad_archivos": cantidad_archivos
-        })
+    
+    # Mostrar solo carpetas de la raíz
+    for item in sorted(base.iterdir(), key=lambda x: x.name.lower()):
+        if item.is_dir():
+            carpetas.append({
+                "nombre": item.name,
+                "ruta": item.relative_to(base).as_posix(),
+                "cantidad_archivos": sum(1 for f in item.rglob("*") if f.is_file())
+            })
+    
+    # También incluir archivos de la raíz en una sección separada
+    archivos_root = []
+    for item in sorted(base.iterdir(), key=lambda x: x.name.lower()):
+        if item.is_file():
+            stat = item.stat()
+            archivos_root.append({
+                "nombre": item.name,
+                "ruta": item.relative_to(base).as_posix(),
+                "tamano_bytes": stat.st_size,
+                "modificado": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds")
+            })
 
     return {
         "base_folder": str(base),
-        "total": len(carpetas),
-        "carpetas": carpetas
+        "total_carpetas": len(carpetas),
+        "carpetas": carpetas,
+        "archivos_raiz": archivos_root,
+        "total_archivos_raiz": len(archivos_root)
+    }
+
+
+@app.get("/api/contenido")
+def obtener_contenido_raiz():
+    """Obtener todo el contenido de la raíz (archivos y carpetas)"""
+    return obtener_contenido("")
+
+
+@app.get("/api/contenido/{ruta:path}")
+def obtener_contenido(ruta: str = ""):
+    """Obtener archivos y carpetas de una ruta específica"""
+    base = _obtener_base_folder()
+    carpeta = _resolver_carpeta(ruta)
+    
+    archivos = []
+    carpetas = []
+    
+    # Listar todo el contenido de la carpeta actual
+    for item in sorted(carpeta.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+        if item.is_dir():
+            # Es una carpeta
+            cantidad_archivos = sum(1 for f in item.rglob("*") if f.is_file())
+            carpetas.append({
+                "tipo": "carpeta",
+                "nombre": item.name,
+                "ruta_relativa": item.relative_to(base).as_posix(),
+                "cantidad_archivos": cantidad_archivos,
+                "download_url": f"/descargar-carpeta/{item.relative_to(base).as_posix()}"
+            })
+        else:
+            # Es un archivo
+            stat = item.stat()
+            archivos.append({
+                "tipo": "archivo",
+                "nombre": item.name,
+                "ruta_relativa": item.relative_to(base).as_posix(),
+                "tamano_bytes": stat.st_size,
+                "tamano_legible": _formatear_tamano(stat.st_size),
+                "modificado": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                "download_url": f"/descargar/{item.relative_to(base).as_posix()}"
+            })
+    
+    # Información de navegación (breadcrumb)
+    breadcrumb = _generar_breadcrumb(ruta, base)
+    
+    return {
+        "ruta_actual": ruta if ruta else "raiz",
+        "nombre_carpeta": carpeta.name if ruta else base.name,
+        "ruta_completa": str(carpeta),
+        "breadcrumb": breadcrumb,
+        "total_carpetas": len(carpetas),
+        "carpetas": carpetas,
+        "total_archivos": len(archivos),
+        "archivos": archivos
     }
 
 
@@ -163,11 +244,16 @@ def obtener_archivos(
     q: str = Query(default="", description="Filtro por nombre"),
     recursivo: bool = Query(default=True, description="Incluye subcarpetas")
 ):
+    """Endpoint específico para obtener solo archivos (sin carpetas)"""
     base = _obtener_base_folder()
     carpeta = _resolver_carpeta(carpeta_ruta)
     archivos = []
-    iterador = carpeta.rglob("*") if recursivo else carpeta.iterdir()
-    archivos_encontrados = [item for item in iterador if item.is_file()]
+    
+    # Determinar qué archivos listar
+    if recursivo:
+        archivos_encontrados = [item for item in carpeta.rglob("*") if item.is_file()]
+    else:
+        archivos_encontrados = [item for item in carpeta.iterdir() if item.is_file()]
 
     for item in sorted(archivos_encontrados, key=lambda x: str(x.relative_to(carpeta)).lower()):
         nombre_archivo = item.name
@@ -177,29 +263,26 @@ def obtener_archivos(
         ruta_en_carpeta = item.relative_to(carpeta).as_posix()
         ruta_global = item.relative_to(base).as_posix()
         stat = item.stat()
+        
         archivos.append({
             "nombre": nombre_archivo,
             "ruta_en_carpeta": ruta_en_carpeta,
             "ruta_relativa": ruta_global,
             "tamano_bytes": stat.st_size,
+            "tamano_legible": _formatear_tamano(stat.st_size),
             "modificado": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
             "download_url": f"/descargar/{quote(ruta_global, safe='/')}"
         })
 
     return {
-        "carpeta": "." if not carpeta_ruta else carpeta_ruta,
+        "carpeta": carpeta.name if carpeta_ruta else base.name,
         "ruta": carpeta_ruta,
+        "ruta_completa": str(carpeta),
         "filtro": q,
         "recursivo": recursivo,
         "total": len(archivos),
         "archivos": archivos
     }
-
-
-@app.get("/descargar/{carpeta_name}/{archivo_name}")
-def obtener_archivo_legacy(carpeta_name: str, archivo_name: str):
-    ruta_relativa = f"{carpeta_name}/{archivo_name}" if carpeta_name else archivo_name
-    return obtener_archivo(ruta_relativa)
 
 
 @app.get("/descargar/{archivo_ruta:path}")
@@ -216,12 +299,14 @@ def descargar_carpeta_root():
 @app.get("/descargar-carpeta/{carpeta_ruta:path}")
 def descargar_carpeta(carpeta_ruta: str):
     carpeta = _resolver_carpeta(carpeta_ruta)
-    nombre_zip = (carpeta.name or "compartido") + ".zip"
+    # Usar el nombre real de la carpeta para el ZIP
+    nombre_zip = f"{carpeta.name}.zip"
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as zip_file:
         for item in carpeta.rglob("*"):
             if item.is_file():
+                # Mantener la estructura relativa a la carpeta que se está descargando
                 arcname = item.relative_to(carpeta).as_posix()
                 zip_file.write(item, arcname=arcname)
 
@@ -276,19 +361,49 @@ async def subir_archivos(
         guardados.append({
             "nombre": destino.name,
             "ruta_relativa": destino.relative_to(base).as_posix(),
-            "tamano_bytes": destino.stat().st_size
+            "tamano_bytes": destino.stat().st_size,
+            "tamano_legible": _formatear_tamano(destino.stat().st_size)
         })
 
     return {
         "ok": True,
-        "carpeta": "." if not carpeta_ruta else carpeta_ruta,
+        "carpeta": carpeta_destino.name if carpeta_ruta else base.name,
         "total": len(guardados),
         "archivos": guardados
     }
 
 
+# Funciones auxiliares
+def _formatear_tamano(tamano_bytes: int) -> str:
+    """Formatea el tamaño de bytes a una representación legible"""
+    for unidad in ['B', 'KB', 'MB', 'GB', 'TB']:
+        if tamano_bytes < 1024.0:
+            return f"{tamano_bytes:.1f} {unidad}" if unidad != 'B' else f"{tamano_bytes} {unidad}"
+        tamano_bytes /= 1024.0
+    return f"{tamano_bytes:.1f} PB"
+
+
+def _generar_breadcrumb(ruta_actual: str, base: Path) -> list:
+    """Genera breadcrumb para navegación"""
+    breadcrumb = [{"nombre": base.name, "ruta": ""}]
+    
+    if ruta_actual:
+        partes = Path(ruta_actual).parts
+        ruta_acumulada = ""
+        for parte in partes:
+            ruta_acumulada = str(Path(ruta_acumulada) / parte) if ruta_acumulada else parte
+            breadcrumb.append({
+                "nombre": parte,
+                "ruta": ruta_acumulada
+            })
+    
+    return breadcrumb
+
+
+# Endpoints legacy para compatibilidad
 @app.get("/carpetas")
 def ver_carpetas_legacy():
+    """Endpoint legacy - solo carpetas de raíz"""
     base = _obtener_base_folder()
     carpetas = [item.name for item in sorted(base.iterdir(), key=lambda x: x.name.lower()) if item.is_dir()]
     return {"carpetas": carpetas}
@@ -296,6 +411,7 @@ def ver_carpetas_legacy():
 
 @app.get("/archivos/{carpeta_name}")
 def obtener_archivos_legacy(carpeta_name: str):
+    """Endpoint legacy - solo archivos de una carpeta"""
     data = obtener_archivos(carpeta_name, q="", recursivo=False)
     return {
         "carpeta": carpeta_name,
@@ -304,7 +420,7 @@ def obtener_archivos_legacy(carpeta_name: str):
 
 
 class IniciarServer:
-    def __init__(self,carpeta,puerto):
+    def __init__(self, carpeta, puerto):
         self.carpeta = carpeta
         self.puerto = puerto
         self.server = None
@@ -319,11 +435,24 @@ class IniciarServer:
             print("INFO:     El servidor ya esta en ejecucion")
             return False
 
+        # Validar que la carpeta existe
+        if not os.path.exists(self.carpeta):
+            print(f"ERROR:    La carpeta '{self.carpeta}' no existe")
+            return False
+            
+        if not os.path.isdir(self.carpeta):
+            print(f"ERROR:    '{self.carpeta}' no es una carpeta")
+            return False
+
         self.obtener_carpeta()
         config = uvicorn.Config(app, host="0.0.0.0", port=self.puerto, log_level="info")
         self.server = uvicorn.Server(config)
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()
+        
+        # Mostrar información de la carpeta compartida
+        carpeta_nombre = Path(self.carpeta).name
+        print(f"INFO:     Carpeta compartida: {self.carpeta}")
         print(f"INFO:     Servidor iniciado en http://{wlan.ObtenerIP.obtener_ip()}:{self.puerto}")
         return True
 
@@ -364,4 +493,3 @@ class IniciarServer:
 
     def esta_activo(self):
         return bool(self.thread and self.thread.is_alive())
-
